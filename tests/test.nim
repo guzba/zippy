@@ -1,4 +1,4 @@
-import std/strformat, zippy
+import std/strformat, std/strutils, zippy
 
 const
   gzs = [
@@ -58,6 +58,42 @@ block gzip:
     gold = readFile("tests/data/gzipfiletest.txt")
   echo &"gzipfiletest.txt compressed: {compressed.len} gold: {gold.len}"
   doAssert uncompress(compressed) == gold
+
+block gzip_fextra:
+  # https://github.com/guzba/zippy/issues/119
+  # Gzip headers with the FEXTRA flag set (RFC 1952 2.3.1.2), the member
+  # data is the deflate stream and trailer of gzip("a").
+  const
+    header = "\x1f\x8b\x08"
+    mtimeXflOs = "\x00\x00\x00\x00\x00\x03"
+    body = "\x4b\x04\x00\x43\xbe\xb7\xe8\x01\x00\x00\x00"
+  doAssert uncompress(header & "\x04" & mtimeXflOs & "\x04\x00ABCD" & body) == "a"
+  # Empty extra field
+  doAssert uncompress(header & "\x04" & mtimeXflOs & "\x00\x00" & body) == "a"
+  # Extra field followed by a name (FNAME) and a comment (FCOMMENT), with
+  # zero bytes inside the extra field that must not be taken for the name end
+  doAssert uncompress(
+    header & "\x0c" & mtimeXflOs & "\x04\x00\x00\x00\x00\x00n\x00" & body
+  ) == "a"
+  doAssert uncompress(
+    header & "\x1c" & mtimeXflOs & "\x04\x00\x00\x00\x00\x00n\x00c\x00" & body
+  ) == "a"
+  # XLEN is two bytes, least significant first
+  doAssert uncompress(
+    header & "\x04" & mtimeXflOs & "\x00\x01" & repeat('x', 256) & body
+  ) == "a"
+  # Extra field that runs past the end of the data is an error, not a crash
+  for bad in [
+    header & "\x04" & mtimeXflOs & "\xff\xff" & body,
+    header & "\x04" & mtimeXflOs & "\x20\x00" & body,
+    header & "\x04" & mtimeXflOs & "\x0b\x00" & body
+  ]:
+    var raised = false
+    try:
+      discard uncompress(bad)
+    except ZippyError:
+      raised = true
+    doAssert raised
 
 for dataFormat in [dfDeflate, dfZlib, dfGzip]:
   for gold in golds:
