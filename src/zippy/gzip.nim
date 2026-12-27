@@ -38,7 +38,11 @@ proc uncompressGzip*(
   var pos = 10
 
   if fextra:
-    raise newException(ZippyError, "Currently unsupported flags are set")
+    # RFC 1952 2.3.1.1: XLEN (2 bytes, least significant first) followed by
+    # XLEN bytes of extra field. Skip it so the name and comment that may
+    # follow are found at the right position.
+    let xlen = src[pos].int or (src[pos + 1].int shl 8)
+    pos += 2 + xlen
 
   proc nextZeroByte(src: ptr UncheckedArray[uint8], len, start: int): int =
     for i in start ..< len:
